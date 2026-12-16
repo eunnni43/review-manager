@@ -1172,7 +1172,7 @@ window.addEventListener('click',async e=>{const b=e.target.closest('[data-member
 <h3 id="paymentLinkTitle">동일 결제 연결</h3>
 <p>두 기록이 실제로 하나의 결제인 경우만 연결해 주세요. 카드 금액은 한 번만 집계되고 리뷰비는 각 기록 그대로 유지됩니다.</p>
 <label for="paymentLinkSource">연결할 기록</label><select id="paymentLinkSource"></select>
-<div id="paymentLinkChoices"><label for="paymentLinkSearch">상대 기록 검색</label><input id="paymentLinkSearch" placeholder="상품명 · 날짜 · 금액" autocomplete="off">
+<div id="paymentLinkChoices"><div id="paymentRecommendations" style="margin:8px 0 12px"></div><label for="paymentLinkSearch">상대 기록 검색</label><input id="paymentLinkSearch" placeholder="상품명 · 날짜 · 금액" autocomplete="off">
 <label for="paymentLinkTarget">같은 결제 기록 선택</label><select id="paymentLinkTarget"></select></div>
 <p data-payment-info aria-live="polite"></p>
 <div class="payment-link-buttons"><button type="button" class="secondary" data-payment-close>닫기</button><button type="button" data-payment-save>연결하기</button><button type="button" data-payment-unlink hidden>연결 해제</button></div>
@@ -1192,12 +1192,33 @@ window.addEventListener('click',async e=>{const b=e.target.closest('[data-member
   save.disabled=!p||!Number.isSafeInteger(amount)||amount<=0;
   info.textContent=p?'연결 후 실제 카드 합계: '+money(amount)+' · '+(p[1].paymentCard||'엄마 카드')+'\n두 기록의 금액은 '+money(amount)+'으로 표시됩니다. 리뷰비는 변경하지 않습니다.':target.options.length>1?'연결할 상대 기록을 선택해 주세요.':'같은 날짜의 연결 가능한 기록이 없습니다. 상대 기록의 구매일을 확인해 주세요.';
  }
+ const recommendations=$('paymentRecommendations');
+ const normalizeName=v=>String(v||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+ function matchScore(a,b){
+  const x=normalizeName(a.product),y=normalizeName(b.product);
+  const exact=!!x&&x===y;
+  const grams=v=>new Set(Array.from({length:Math.max(0,v.length-1)},(_,i)=>v.slice(i,i+2)));
+  const g=grams(x),h=grams(y),similar=g.size+h.size?2*[...g].filter(k=>h.has(k)).length/(g.size+h.size):0;
+  const sameAmount=Number(a.amount)>0&&Number(a.amount)===Number(b.amount);
+  return {score:exact?100+(sameAmount?10:0):Math.round(similar*70)+(sameAmount?15:0),reason:exact?'상품명 일치'+(sameAmount?' · 금액 일치':''):similar>=0.45?'상품명 유사'+(sameAmount?' · 금액 일치':''):sameAmount?'금액 일치':'같은 구매일'};
+ }
+ function showRecommendations(a,candidates){
+  recommendations.replaceChildren();if(!a||!candidates.length)return;
+  const heading=document.createElement('strong');heading.textContent='추천 결제 내역';recommendations.append(heading);
+  const ranked=candidates.map(b=>({b,...matchScore(a,b)})).sort((x,y)=>y.score-x.score);
+  for(const {b,reason} of ranked.slice(0,5)){
+   const button=document.createElement('button');button.type='button';button.className='secondary';button.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin-top:6px;padding:10px;border:1px solid #cbdcf7;border-radius:10px;background:#f0f5ff;color:#254c91';
+   button.textContent=reason+' · '+rowLabel(b);button.onclick=()=>{target.value=b.id;refreshInfo();};recommendations.append(button);
+  }
+  const note=document.createElement('small');note.textContent='추천 내역을 눌러 선택한 뒤 실제 동일 결제인지 확인해 주세요.';recommendations.append(note);
+ }
  function refreshTargets(){
   const a=resolve(),old=target.value,term=search.value.trim().toLowerCase().replace(/,/g,'');
-  target.replaceChildren(new Option('기록을 선택하세요',''));
+  target.replaceChildren(new Option('기록을 선택하세요',''));recommendations.replaceChildren();
   if(a&&!a.paymentLinkId){
    const candidates=data.filter(b=>b.id!==a.id&&!b.paymentLinkId&&b.date===a.date&&pair(a,b)&&(!term||rowLabel(b).toLowerCase().replace(/,/g,'').includes(term)));
-   candidates.sort((b,c)=>Number(c.product===a.product)-Number(b.product===a.product)||String(b.product).localeCompare(String(c.product),'ko'));
+   candidates.sort((b,c)=>matchScore(a,c).score-matchScore(a,b).score||String(b.product).localeCompare(String(c.product),'ko'));
+   showRecommendations(a,candidates);
    for(const b of candidates)target.add(new Option(rowLabel(b),b.id));
    if(candidates.some(b=>b.id===old))target.value=old;
   }
